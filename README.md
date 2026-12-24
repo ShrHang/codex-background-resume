@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README-CN.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.png)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Codex currently lacks a general-purpose way to **run an independent task in the background and automatically wake the original conversation when it finishes**. Keeping an agent informed of the task's progress can otherwise require polling.
 
