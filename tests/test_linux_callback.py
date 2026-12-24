@@ -49,32 +49,7 @@ sys.exit(99)
 '''
 
 
-class CallbackTest(unittest.TestCase):
-    def run_case(self, mode, task_exit=0, existing_log=False):
-        with tempfile.TemporaryDirectory(prefix="codex-callback-test-") as temp:
-            root = Path(temp)
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            log_dir = root / "logs"
-            log_dir.mkdir()
-            calls_path = root / "calls.jsonl"
-            codex = bin_dir / "codex"
-            codex.write_text(f"#!{sys.executable}\n" + FAKE_CODEX, encoding="utf-8")
-            codex.chmod(0o700)
-            sleep = bin_dir / "sleep"
-            sleep.write_text('#!/bin/sh\nexit "$TASK_EXIT"\n', encoding="utf-8")
-            sleep.chmod(0o700)
-            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-                       MODE=mode, CALLS=str(calls_path), TASK_EXIT=str(task_exit))
-            if existing_log:
-                (log_dir / "task.log").write_text("keep this log\n", encoding="utf-8")
-            result = subprocess.run(["bash", str(EXAMPLE), THREAD, str(log_dir)],
-                                    env=env, capture_output=True, text=True, timeout=10)
-            calls = [json.loads(line) for line in calls_path.read_text().splitlines()] if calls_path.exists() else []
-            task_log = (log_dir / "task.log").read_text()
-            resume_log = (log_dir / "resume.log").read_text() if (log_dir / "resume.log").exists() else ""
-            return result.returncode, calls, task_log, resume_log
-
+class CallbackCases:
     def test_direct_resume(self):
         code, calls, task_log, resume_log = self.run_case("success")
         self.assertEqual(code, 0)
@@ -99,6 +74,18 @@ class CallbackTest(unittest.TestCase):
         self.assertEqual(calls[1], ["queue", "--thread", THREAD, "--message", calls[0][-1]])
         self.assertIn("Queued message fake-message-id", resume_log)
 
+    def test_queue_only(self):
+        code, calls, _, resume_log = self.run_case("success", delivery="queue")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:4], ["queue", "--thread", THREAD, "--message"])
+        self.assertIn("Queued message fake-message-id", resume_log)
+
+    def test_queue_only_failure_is_not_retried(self):
+        code, calls, _, _ = self.run_case("queue-failure", delivery="queue")
+        self.assertEqual(code, 7)
+        self.assertEqual(len(calls), 1)
+
     def test_queue_failure_is_not_retried(self):
         code, calls, _, resume_log = self.run_case("queue-failure")
         self.assertEqual(code, 7)
@@ -117,6 +104,34 @@ class CallbackTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(calls, [])
         self.assertEqual(task_log, "keep this log\n")
+
+
+@unittest.skipIf(os.name == 'nt', 'Linux example requires Bash')
+class CallbackTest(CallbackCases, unittest.TestCase):
+    def run_case(self, mode, task_exit=0, existing_log=False, delivery='auto'):
+        with tempfile.TemporaryDirectory(prefix="codex-callback-test-") as temp:
+            root = Path(temp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            calls_path = root / "calls.jsonl"
+            codex = bin_dir / "codex"
+            codex.write_text(f"#!{sys.executable}\n" + FAKE_CODEX, encoding="utf-8")
+            codex.chmod(0o700)
+            sleep = bin_dir / "sleep"
+            sleep.write_text('#!/bin/sh\nexit "$TASK_EXIT"\n', encoding="utf-8")
+            sleep.chmod(0o700)
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       MODE=mode, CALLS=str(calls_path), TASK_EXIT=str(task_exit))
+            if existing_log:
+                (log_dir / "task.log").write_text("keep this log\n", encoding="utf-8")
+            result = subprocess.run(["bash", str(EXAMPLE), THREAD, str(log_dir), delivery],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            calls = [json.loads(line) for line in calls_path.read_text().splitlines()] if calls_path.exists() else []
+            task_log = (log_dir / "task.log").read_text()
+            resume_log = (log_dir / "resume.log").read_text() if (log_dir / "resume.log").exists() else ""
+            return result.returncode, calls, task_log, resume_log
 
 
 if __name__ == "__main__":
